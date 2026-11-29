@@ -1,0 +1,26 @@
+name: ci
+on: [push, pull_request]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - run: python -m pytest -q
+      - name: Train and evaluate
+        run: python -m src.simulate
+      - name: Quality gate
+        run: |
+          python - <<'EOF'
+          import json, sys
+          r = json.load(open("docs/report.json"))
+          auc = r["models"]["stable"]["auc"]
+          print("stable AUC", auc)
+          if auc < 0.98:
+              sys.exit("stable AUC below gate 0.98")
+          if r["scenarios"]["broken"]["versions"]["canary"]["requests"] > 200:
+              sys.exit("broken canary served too much traffic: rollback gate failed")
+          EOF

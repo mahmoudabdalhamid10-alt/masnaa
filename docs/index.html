@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>masnaa — model releases that cannot break production</title>
+<meta name="description" content="A small MLOps platform: canary releases, automatic rollback on quality regression, drift monitoring, and a CI gate. Every number on this page is produced by a replay of real traffic." />
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+<header class="top">
+  <div class="wrap top-inner">
+    <div class="brand"><span class="mark">m</span> masnaa<span class="slash">/</span><span class="dim">release control</span></div>
+    <nav>
+      <a href="#release">Release</a>
+      <a href="#registry">Registry</a>
+      <a href="#drift">Drift</a>
+      <a href="#api">API</a>
+      <a class="ghost" href="https://github.com/mahmoudabdalhamid10-alt/masnaa">GitHub ↗</a>
+    </nav>
+  </div>
+</header>
+
+<main>
+<section class="hero wrap">
+  <div class="eyebrow">MLOps · canary releases · automatic rollback</div>
+  <h1>Ship a new model<br />without shipping a regression.</h1>
+  <p class="lede">
+    masnaa takes a model from training to production behind a canary. Ten percent of traffic goes to the
+    new version, its accuracy, errors and latency are watched against the version that is already serving,
+    and the platform either promotes it or rolls it back on its own. The page below replays real traffic
+    through both cases, including the case where the new model is quietly broken.
+  </p>
+  <div class="chips" id="chips"></div>
+</section>
+
+<section id="release" class="wrap">
+  <h2>The release, replayed</h2>
+  <p class="sub">Every message in the held-out split is pushed through the platform twice. Same traffic, two different candidate models.</p>
+  <div class="grid2" id="scenarios"></div>
+  <div class="note">
+    <strong>Why the broken model matters.</strong> A model trained on labels that are wrong a third of the time still
+    scores 0.92 AUC, which looks acceptable on a dashboard. It is only caught because the platform compares it to the
+    model already in production on live labels. That is the whole point of a canary.
+  </div>
+</section>
+
+<section id="registry" class="wrap">
+  <h2>Version registry</h2>
+  <p class="sub">Two versions are served from the same code path. The router decides which one answers each request.</p>
+  <div class="table-wrap"><table id="versions"><thead>
+    <tr><th>Version</th><th>Config</th><th>Held-out AUC</th><th>Role</th></tr>
+  </thead><tbody></tbody></table></div>
+</section>
+
+<section id="drift" class="wrap">
+  <h2>Drift monitor</h2>
+  <p class="sub">The stable model, scored on the reference stream and on a shifted stream where vocabulary and class balance moved.</p>
+  <div class="drift-grid">
+    <div class="gauge-card" id="drift-gauges"></div>
+    <div class="score-card">
+      <div class="card-label">Mean predicted spam score</div>
+      <div class="bar-row"><span class="bar-name">reference</span><div class="bar"><i id="bar-ref"></i></div><span class="bar-val" id="val-ref">—</span></div>
+      <div class="bar-row"><span class="bar-name">shifted</span><div class="bar"><i id="bar-shift" class="warn"></i></div><span class="bar-val" id="val-shift">—</span></div>
+      <p class="mini">
+        The verdict is computed from PSI and KS, not from eyeballing the bars: PSI above 0.25 or KS above 0.2 is drift.
+        The shifted stream is synthetic by construction, so treat the number as a working detector, not as a claim about
+        any real traffic source.
+      </p>
+    </div>
+  </div>
+</section>
+
+<section id="pipeline" class="wrap">
+  <h2>How a release runs</h2>
+  <div class="steps">
+    <div class="step"><span class="num">01</span><h3>Train</h3><p>Two candidate configs are trained on the same split. The winner is registered, not deployed.</p></div>
+    <div class="step"><span class="num">02</span><h3>Gate in CI</h3><p>Tests, a retrain, and an evaluation gate run on every push. AUC below 0.98 fails the build.</p></div>
+    <div class="step"><span class="num">03</span><h3>Canary</h3><p>The router sends a fixed slice of traffic to the new version and tags every response with the version that served it.</p></div>
+    <div class="step"><span class="num">04</span><h3>Watch</h3><p>Error rate, p95 latency and labelled accuracy are compared against stable on a rolling window.</p></div>
+    <div class="step"><span class="num">05</span><h3>Promote or roll back</h3><p>Promotion happens once. A regression moves traffic back to stable in a single step, with the reason recorded.</p></div>
+  </div>
+</section>
+
+<section id="api" class="wrap">
+  <h2>Serving layer</h2>
+  <p class="sub">FastAPI, one process, no external dependencies. The router, the metrics and the release controls are the same objects the replay uses.</p>
+  <div class="grid2 api-grid">
+    <div class="table-wrap"><table class="api">
+      <thead><tr><th>Endpoint</th><th>What it does</th></tr></thead>
+      <tbody>
+        <tr><td><code>POST /predict</code></td><td>Score a message, return the version that answered</td></tr>
+        <tr><td><code>GET /health</code></td><td>Liveness plus the current canary weight</td></tr>
+        <tr><td><code>GET /metrics</code></td><td>Per-version requests, errors, p95, accuracy, event log</td></tr>
+        <tr><td><code>GET /metrics/prometheus</code></td><td>The same numbers in Prometheus text format</td></tr>
+        <tr><td><code>POST /canary/promote</code></td><td>Send all traffic to the canary</td></tr>
+        <tr><td><code>POST /canary/rollback</code></td><td>Send all traffic back to stable, with a reason</td></tr>
+        <tr><td><code>POST /drift</code></td><td>PSI, KS and a verdict for a batch of scores</td></tr>
+      </tbody>
+    </table></div>
+    <pre class="code"><span class="c"># one request, tagged with the version that served it</span>
+$ curl -s localhost:8000/predict \
+    -H 'content-type: application/json' \
+    -d '{"text":"free prize, claim now"}'
+
+{"score": 0.9914, "label": 1,
+ "version": "canary", "latency_ms": 1.525}
+
+<span class="c"># what the platform knows about the release</span>
+$ curl -s localhost:8000/metrics | jq .canary_weight
+0.1</pre>
+  </div>
+</section>
+
+<section class="wrap">
+  <h2>What this is, and what it is not</h2>
+  <div class="grid2">
+    <div class="panel">
+      <h3>Real</h3>
+      <ul>
+        <li>5,574 real SMS messages, stratified split, no leakage between train and test.</li>
+        <li>A router that actually moves traffic and actually rolls back on a quality drop.</li>
+        <li>Drift detection with two standard statistics and a fixed decision rule.</li>
+        <li>A CI workflow that retrains and fails the build on a regression.</li>
+        <li>A serving layer with a Dockerfile, a health check and Prometheus metrics.</li>
+      </ul>
+    </div>
+    <div class="panel muted">
+      <h3>Not</h3>
+      <ul>
+        <li>Not Kubernetes, not a feature store, not a scheduler. It is the release-safety core, deliberately small.</li>
+        <li>Labels arrive instantly in the replay. In production they arrive hours or days later, which is why the quality gate is separate from the error gate.</li>
+        <li>The drift stream is synthetic. A real deployment would compare against last week's production traffic.</li>
+        <li>Docker was not available in the build environment, so the image is written and reviewed but not built here.</li>
+      </ul>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer class="wrap foot">
+  <div>masnaa · a model release platform, built end to end · data: UCI SMS Spam Collection (5,572 messages)</div>
+  <div class="mono" id="generated">—</div>
+</footer>
+<script src="app.js"></script>
+</body>
+</html>
